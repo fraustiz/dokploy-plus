@@ -28,6 +28,15 @@ const LEVEL = { raid0: "RAID 0", raid1: "RAID 1", raid4: "RAID 4", raid5: "RAID 
 const LVL_TXT = { ok: "OK", warn: tr("À surveiller","Warning"), bad: tr("Erreur","Error"), idle: tr("Veille","Standby") };
 const LVL_BADGE = { ok: "green", warn: "orange", bad: "red", idle: "blank" };
 
+// What the collector's SMART counters mean (agent.py, WATCHED_ATTRS).
+const ATTR = {
+  reallocated: () => tr("secteurs réalloués", "reallocated sectors"),
+  uncorrectable: () => tr("erreurs non corrigées", "uncorrectable errors"),
+  pending: () => tr("secteurs en attente", "pending sectors"),
+  offline_uncorrectable: () => tr("secteurs illisibles", "unreadable sectors"),
+  crc: () => tr("erreurs de liaison (souvent le câble SATA)", "link errors, often the SATA cable"),
+};
+
 // État d'un disque : ok | warn | bad | idle
 function diskLevel(d, st) {
   const th = st.thresholds || { temperature_c: 55 };
@@ -35,135 +44,114 @@ function diskLevel(d, st) {
   const faulty = st.arrays.some((a) => a.members.some((m) => m.dev.startsWith(d.name) && /faulty|blocked/.test(m.state || "")));
   if (faulty || s.passed === false || s.nvme?.critical_warning) return { lvl: "bad", why: faulty ? tr("exclu du RAID","removed from RAID") : tr("SMART en échec","SMART failed") };
   if (!s.available) return { lvl: "idle", why: d.standby || s.standby ? tr("en veille","in standby") : tr("SMART illisible","SMART unavailable") };
-  const why = Object.values(s.attributes || {}).filter((a) => a.raw > 0).map((a) => `${a.label} : ${a.raw}`);
+  const why = Object.values(s.attributes || {}).filter((a) => a.raw > 0).map((a) => `${a.raw} ${ATTR[a.key]?.() || a.key}`);
   if (s.nvme?.media_errors > 0) why.push(`${tr("erreurs média : ","media errors: ")}${s.nvme.media_errors}`);
   if (s.temperature_c != null && s.temperature_c >= (d.temperature_alert_c ?? th.temperature_c) - 8) why.push(`${tr("chaud : ","hot: ")}${s.temperature_c} °C`);
   return why.length ? { lvl: "warn", why: why.join(" · ") } : { lvl: "ok", why: tr("aucune erreur","no errors") };
 }
 
-// ------------------------------------------------------------------ visuel du boîtier (CSS propre, préfixé)
+// ------------------------------------------------------------------ server drawing
+// Left: the server with its disks. Right: what each light means, with the reason when it is not green.
+// Everything shown comes from the collector; nothing blinks unless a disk or array has failed.
 const NAS_CSS = `
-.xn { display:flex; flex-direction:column; align-items:center; gap:20px; padding:8px 0 4px; }
-.xn-case { --m: color-mix(in oklab, var(--foreground) 9%, var(--card)); position:relative; display:flex; gap:18px;
-  padding:16px 18px 16px 14px; margin-bottom:6px; border-radius:14px;
-  background: linear-gradient(180deg, color-mix(in oklab, var(--foreground) 15%, var(--card)) 0%, var(--m) 7%, color-mix(in oklab, black 16%, var(--m)) 100%);
-  border:1px solid color-mix(in oklab, var(--foreground) 14%, transparent);
-  box-shadow: 0 1px 0 color-mix(in oklab, white 10%, transparent) inset, 0 16px 28px -18px rgb(0 0 0 / .6); }
-.xn-case::after { content:""; position:absolute; left:24px; right:24px; bottom:-6px; height:6px; border-radius:0 0 6px 6px;
-  background: color-mix(in oklab, black 35%, var(--m)); }
-.xn-panel { display:flex; flex-direction:column; justify-content:space-between; align-items:center; width:58px; padding:2px 0; }
-.xn-brand { writing-mode:vertical-rl; transform:rotate(180deg); font-size:11px; font-weight:600; letter-spacing:.32em;
-  text-transform:uppercase; color: var(--muted-foreground); }
-.xn-leds { display:flex; flex-direction:column; gap:9px; font-size:10px; color: var(--muted-foreground); }
-.xn-leds span { display:flex; align-items:center; gap:6px; }
-.xn-power { width:26px; height:26px; border-radius:50%; display:grid; place-items:center;
-  background: radial-gradient(circle at 35% 30%, color-mix(in oklab, white 16%, var(--m)), color-mix(in oklab, black 25%, var(--m)));
-  border:1px solid color-mix(in oklab, var(--foreground) 16%, transparent); }
-.xn-power svg { width:13px; height:13px; color:#22c55e; filter: drop-shadow(0 0 3px rgb(34 197 94 / .8)); }
-.xn-bays { display:flex; gap:10px; padding:10px; border-radius:9px; background: color-mix(in oklab, black 38%, var(--m));
-  box-shadow: 0 2px 6px rgb(0 0 0 / .45) inset; }
-.xn-bay { all:unset; box-sizing:border-box; cursor:pointer; position:relative; width:76px; height:200px; border-radius:6px;
-  padding:10px 8px 8px; display:flex; flex-direction:column; align-items:center; gap:7px;
-  background: linear-gradient(180deg, color-mix(in oklab, var(--foreground) 11%, var(--m)), color-mix(in oklab, black 10%, var(--m)));
-  border:1px solid color-mix(in oklab, var(--foreground) 13%, transparent); transition: box-shadow .15s, border-color .15s; }
-.xn-bay:hover { border-color: color-mix(in oklab, var(--foreground) 30%, transparent); }
+.xn { --case: color-mix(in oklab, var(--foreground) 5%, var(--card)); --edge: color-mix(in oklab, var(--foreground) 16%, transparent);
+  --lid:#d3d6da; --lid-edge:#a9aeb5; --lid-in:#c2c6cb; --ok:#16a34a; --warn:#d97706; --bad:#dc2626; --idle:#71717a;
+  display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); overflow:hidden;
+  border:1px solid var(--border); border-radius:var(--radius-xl, 12px); background:var(--card); }
+.dark .xn { --case: color-mix(in oklab, var(--foreground) 10%, var(--card)); --lid:#4a4e54; --lid-edge:#646970; --lid-in:#3f4348; --ok:#22c55e; --warn:#f59e0b; --bad:#ef4444; }
+.xn-stage { display:grid; grid-template-columns:minmax(0,1fr); place-items:center; padding:32px 24px; border-right:1px solid var(--border);
+  background:color-mix(in oklab, var(--foreground) 2%, var(--card)); }
+.xn-case { display:flex; flex-direction:column; gap:10px; width:calc(var(--cols) * 308px + 26px); max-width:100%; padding:12px; border:1px solid var(--edge); border-radius:14px; background:var(--case); }
+.xn-plate { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:0 4px; font-size:13px; font-weight:600; color:var(--foreground); }
+.xn-plate span { overflow-wrap:anywhere; }
+.xn-plate i { width:20px; height:3px; flex:none; border-radius:2px; background:var(--lv); }
+.xn-bays { display:grid; grid-template-columns:repeat(var(--cols), minmax(0,1fr)); gap:8px; }
+.xn-bay, .xn-m2, .xn-row { all:unset; box-sizing:border-box; cursor:pointer; }
+.xn-bay, .xn-m2 { width:100%; max-width:320px; line-height:0; border-radius:7px; }
+.xn-m2 { align-self:center; }
+.xn-bay svg, .xn-m2 svg { display:block; width:100%; height:auto; }
+.xn-bay:hover svg, .xn-m2:hover svg { filter:brightness(1.08); }
 .xn-bay:focus-visible, .xn-m2:focus-visible { outline:2px solid var(--ring); outline-offset:2px; }
-.xn-bay.sel, .xn-m2.sel { box-shadow: 0 0 0 2px var(--primary); }
-.xn-grille { flex:1; width:100%; border-radius:3px; opacity:.85;
-  background: radial-gradient(circle, rgb(0 0 0 / .55) 1.3px, transparent 1.6px) 0 0 / 7px 7px; }
-.xn-notch { width:34px; height:5px; border-radius:3px; background: color-mix(in oklab, black 40%, var(--m)); }
-.xn-name { font: 600 12px/1.1 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--foreground); }
-.xn-sub { font-size:10px; line-height:1.3; color: var(--muted-foreground); text-align:center; }
-.xn-num { position:absolute; top:8px; left:9px; font-size:9px; color: var(--muted-foreground); }
-.xn-act { position:absolute; top:10px; right:9px; width:5px; height:5px; border-radius:50%; background:#38bdf8;
-  box-shadow: 0 0 4px #38bdf8; animation: xn-act 2.6s infinite; }
-.xn-bay:nth-child(2) .xn-act { animation-delay:.9s } .xn-bay:nth-child(3) .xn-act { animation-delay:1.7s }
-.xn-led { display:inline-block; width:8px; height:8px; border-radius:50%; flex:none; background:#71717a; box-shadow: 0 0 0 1px rgb(0 0 0 / .3); }
-.xn-led.ok { background:#22c55e; box-shadow: 0 0 6px 1px rgb(34 197 94 / .7); }
-.xn-led.warn { background:#f59e0b; box-shadow: 0 0 6px 1px rgb(245 158 11 / .75); }
-.xn-led.bad { background:#ef4444; box-shadow: 0 0 8px 2px rgb(239 68 68 / .8); animation: xn-blink 1s steps(2, start) infinite; }
-.xn-led.static { animation:none; box-shadow:none; }
-@keyframes xn-blink { to { visibility:hidden } }
-@keyframes xn-act { 0%,60%,100% { opacity:.15 } 62%,66% { opacity:1 } 64% { opacity:.3 } }
-@media (prefers-reduced-motion: reduce) { .xn-led.bad, .xn-act { animation:none } }
-.xn-m2 { all:unset; box-sizing:border-box; cursor:pointer; display:flex; align-items:center; gap:16px; padding:12px 16px;
-  border-radius: var(--radius); border:1px solid var(--border); background: var(--card); max-width:100%; }
-.xn-m2:hover { border-color: color-mix(in oklab, var(--foreground) 25%, transparent); }
-.xn-m2 svg { flex:none; width:260px; height:auto; max-width:45vw; }
-.xn-legend { display:flex; flex-wrap:wrap; justify-content:center; gap:6px 16px; font-size:12px; color: var(--muted-foreground); }
-.xn-legend span { display:inline-flex; align-items:center; gap:6px; }
+.xn-row:focus-visible { outline:2px solid var(--ring); outline-offset:-2px; }
+.xn-bay.sel, .xn-m2.sel { outline:2px solid var(--foreground); outline-offset:1px; }
+.xn-list { display:flex; flex-direction:column; justify-content:center; }
+.xn-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:2px 16px; padding:13px 18px; font-size:13px; line-height:18px; color:var(--muted-foreground); font-variant-numeric:tabular-nums; }
+.xn-row + .xn-row { border-top:1px solid var(--border); }
+button.xn-row:hover, .xn-row.sel { background:var(--muted); }
+.xn-row b { font-size:14px; line-height:20px; font-weight:600; color:var(--foreground); }
+.xn-row > :nth-child(n+3) { grid-column:1 / -1; }
+.xn-why { color:var(--foreground); }
+.xn [data-lvl=ok] { --lv:var(--ok) } .xn [data-lvl=warn] { --lv:var(--warn) } .xn [data-lvl=bad] { --lv:var(--bad) } .xn [data-lvl=idle] { --lv:var(--idle) }
+.xn-bay[data-lvl=bad] .xn-light { animation:xn-blink 1s steps(2, start) infinite; }
+@keyframes xn-blink { to { opacity:.25 } }
+@media (prefers-reduced-motion: reduce) { .xn-bay[data-lvl=bad] .xn-light { animation:none } }
+@media (width < 60rem) { .xn { grid-template-columns:minmax(0,1fr); } .xn-stage { padding:24px 12px; border-right:0; border-bottom:1px solid var(--border); } }
+@media (width < 26rem) { .xn-bays { grid-template-columns:minmax(0,1fr); } .xn-row { padding:12px 14px; } }
 tr.xn-sel { background: var(--muted); }
 `;
 
-// Barrette M.2 2280 (22 × 80 mm) dessinée en SVG
-function m2Svg(lvl) {
-  const fingers = Array.from({ length: 30 }, (_, i) => {
-    const y = 6 + i * 1.83;
-    if (y > 41.5 && y < 46) return ""; // détrompeur M-key
-    return `<rect x="1.2" y="${y.toFixed(2)}" width="5.2" height="1.1" rx=".3" fill="#d4a63c"/>`;
-  }).join("");
-  const led = { ok: "#22c55e", warn: "#f59e0b", bad: "#ef4444", idle: "#71717a" }[lvl];
-  return `<svg viewBox="0 0 250 66" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${tr("Barrette M.2 2280","M.2 2280 module")}">
-    <defs><linearGradient id="xn-pcb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1f6b45"/><stop offset="1" stop-color="#14492f"/></linearGradient></defs>
-    <path d="M6 1H238a5 5 0 0 1 5 5V27a6 6 0 0 0 0 12V60a5 5 0 0 1-5 5H6a5 5 0 0 1-5-5V6a5 5 0 0 1 5-5z" fill="url(#xn-pcb)" stroke="#0d3320" stroke-width="1"/>
-    ${fingers}
-    <rect x="1" y="41" width="5" height="4" fill="var(--card)"/>
-    <circle cx="243" cy="33" r="5.6" fill="none" stroke="#d4a63c" stroke-width="2.2"/>
-    <g stroke="#2f8a5c" stroke-width=".6" opacity=".55" fill="none">
-      <path d="M8 14h14l6 6h8"/><path d="M8 24h20l4 4h4"/><path d="M8 50h16l6-6h6"/><path d="M8 58h22"/>
-      <path d="M78 33h12"/><path d="M152 33h12"/>
-    </g>
-    <rect x="34" y="14" width="40" height="38" rx="2.5" fill="#18181b"/>
-    <rect x="37" y="17" width="34" height="32" rx="1.5" fill="none" stroke="#3f3f46" stroke-width=".8"/>
-    <text x="54" y="36" font-size="6.5" font-family="ui-monospace,monospace" fill="#71717a" text-anchor="middle">CTRL</text>
-    <rect x="92" y="10" width="56" height="46" rx="2.5" fill="#18181b"/>
-    <rect x="164" y="10" width="56" height="46" rx="2.5" fill="#18181b"/>
-    <text x="120" y="36" font-size="6.5" font-family="ui-monospace,monospace" fill="#71717a" text-anchor="middle">NAND</text>
-    <text x="192" y="36" font-size="6.5" font-family="ui-monospace,monospace" fill="#71717a" text-anchor="middle">NAND</text>
-    <rect x="93" y="58.5" width="10" height="3" rx=".6" fill="#a1a1aa"/><rect x="108" y="58.5" width="6" height="3" rx=".6" fill="#a1a1aa"/>
-    <circle cx="224" cy="58" r="2.6" fill="${led}"${lvl === "idle" ? "" : ` style="filter:drop-shadow(0 0 2px ${led})"`}/>
+// M.2 2280 module, to scale (80 × 22 mm), with the drive's own name and size on its label.
+function m2Svg(d, lvl) {
+  const pins = Array.from({ length: 19 }, (_, i) => (i > 13 && i < 16 ? "" : `<rect x="1" y="${(5 + i * 4.1).toFixed(1)}" width="8" height="2.5" fill="#c9a24a"/>`)).join("");
+  return `<svg viewBox="0 0 320 88" aria-hidden="true" font-family="inherit">
+    <path d="M6 .5H315a4.5 4.5 0 0 1 4.500 4.500V34a10 10 0 0 0 0 20V83a4.500 4.500 0 0 1-4.500 4.500H6A5.500 5.500 0 0 1 .5 82V70h7v-7h-7V6A5.500 5.500 0 0 1 6 .5z" fill="#20252b" stroke="var(--edge)"/>
+    ${pins}
+    <path d="M319 31a13 13 0 0 0 0 26" fill="none" stroke="#c9a24a" stroke-width="3"/>
+    <rect x="22" y="12" width="270" height="64" rx="2" fill="#343b43"/>
+    <rect x="22" y="12" width="5" height="64" fill="var(--lv)"/>
+    <text x="40" y="40" font-size="17" font-weight="600" fill="#f4f4f5">${esc(d.name)}</text>
+    <text x="40" y="61" font-size="14" fill="#b6bcc4">${bytes(d.size_bytes)}${d.smart?.temperature_c != null ? ` · ${d.smart.temperature_c} °C` : ""}</text>
+    <text x="278" y="61" font-size="14" fill="#b6bcc4" text-anchor="end">NVMe</text>
   </svg>`;
 }
 
+// 3.5" hard disk seen from above: metal lid with the platter housing, same label as the M.2 module.
+function hddSvg(d, lvl) {
+  const screws = [[12, 12], [308, 12], [12, 96], [308, 96]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3.500" fill="var(--lid-in)" stroke="var(--lid-edge)"/>`).join("");
+  return `<svg viewBox="0 0 320 108" aria-hidden="true" font-family="inherit">
+    <rect x=".5" y=".5" width="319" height="107" rx="7" fill="var(--lid)" stroke="var(--lid-edge)"/>
+    <path d="M204 92V70l16-26h30v48z" fill="var(--lid-in)" stroke="var(--lid-edge)"/>
+    <circle cx="256" cy="54" r="45" fill="var(--lid-in)" stroke="var(--lid-edge)"/>
+    <circle cx="256" cy="54" r="33" fill="none" stroke="var(--lid-edge)"/>
+    <circle cx="256" cy="54" r="11" fill="var(--lid)" stroke="var(--lid-edge)"/><circle cx="256" cy="54" r="3.500" fill="var(--lid-edge)"/>
+    ${screws}
+    <rect x="22" y="22" width="166" height="64" rx="2" fill="#343b43"/>
+    <rect class="xn-light" x="22" y="22" width="5" height="64" fill="var(--lv)"/>
+    <text x="40" y="50" font-size="17" font-weight="600" fill="#f4f4f5">${esc(d.name)}</text>
+    <text x="40" y="71" font-size="14" fill="#b6bcc4">${bytes(d.size_bytes)} · ${d.smart?.temperature_c != null ? `${d.smart.temperature_c} °C` : LVL_TXT[lvl]}</text>
+  </svg>`;
+}
+
+function raidLevel(a) {
+  if (!HEALTHY.has(a.state) || a.degraded) return { lvl: "bad", why: a.degraded ? `${a.degraded} ${tr("disque(s) manquant(s)", "missing disk(s)")}` : a.state };
+  return a.redundant ? { lvl: "ok", why: "" } : { lvl: "warn", why: tr("Aucune redondance : si un disque lâche, tout le volume est perdu.", "No redundancy: if one disk fails, the whole volume is lost.") };
+}
+
 function nas(st) {
-  const sata = st.disks.filter((d) => !d.name.startsWith("nvme"));
-  const nvme = st.disks.filter((d) => d.name.startsWith("nvme"));
-  const raidBad = st.arrays.some((a) => !HEALTHY.has(a.state) || a.degraded);
-  const raidLvl = raidBad ? "bad" : st.arrays.length ? (st.arrays.every((a) => a.redundant) ? "ok" : "warn") : "idle";
-  const lv = st.disks.map((d) => diskLevel(d, st).lvl);
-  const sysLvl = lv.includes("bad") ? "bad" : lv.includes("warn") ? "warn" : "ok";
-  const bays = sata.map((d, i) => {
-    const { lvl, why } = diskLevel(d, st);
-    const s = d.smart || {};
-    const tip = `${d.name} · ${s.model || d.model || ""} · ${bytes(d.size_bytes)}\n${LVL_TXT[lvl]} : ${why}${d.arrays.length ? `\nRAID : ${d.arrays.join(", ")}` : ""}`;
-    return `<button type="button" class="xn-bay" data-disk="${esc(d.name)}" title="${esc(tip)}" aria-label="${esc(tip)}">
-      <span class="xn-num">${i + 1}</span><span class="xn-led ${lvl}"></span>${lvl === "idle" ? "" : `<span class="xn-act"></span>`}
-      <span class="xn-grille"></span><span class="xn-notch"></span>
-      <span class="xn-name">${esc(d.name)}</span>
-      <span class="xn-sub">${bytes(d.size_bytes)}${s.temperature_c != null ? `<br>${s.temperature_c} °C` : ""}</span></button>`;
-  }).join("");
-  const m2 = nvme.map((d) => {
-    const { lvl, why } = diskLevel(d, st);
-    const s = d.smart || {};
-    return `<button type="button" class="xn-m2" data-disk="${esc(d.name)}" title="${esc(`${d.name} · ${LVL_TXT[lvl]} : ${why}`)}">
-      ${m2Svg(lvl)}
-      <span class="flex flex-col gap-1 text-left">
-        <span class="flex items-center gap-2"><span class="font-medium text-foreground">${esc(d.name)}</span>${badge(LVL_BADGE[lvl], LVL_TXT[lvl])}</span>
-        <span class="${C.small}">M.2 NVMe · ${bytes(d.size_bytes)}${s.temperature_c != null ? ` · ${s.temperature_c} °C` : ""}</span>
-        ${s.nvme ? `<span class="${C.small}">${tr("usure ","wear ")}${s.nvme.percentage_used}${tr(" % · réserve "," % · spare ")}${s.nvme.available_spare} %</span>` : ""}
-      </span></button>`;
+  const all = st.disks.map((d) => ({ d, ...diskLevel(d, st) })).sort((a, b) => a.d.name.localeCompare(b.d.name, "en", { numeric: true }));
+  if (!all.length) return "";
+  const sata = all.filter((x) => !x.d.name.startsWith("nvme")), nvme = all.filter((x) => x.d.name.startsWith("nvme"));
+  const cols = sata.length > 4 ? 2 : 1;
+  const arrays = st.arrays.map((a) => ({ a, ...raidLevel(a) }));
+  const worst = ["bad", "warn", "ok"].find((l) => [...all, ...arrays].some((x) => x.lvl === l)) || "idle";
+  const temp = (d) => (d.smart?.temperature_c != null ? `${d.smart.temperature_c} °C` : "");
+  const open = (x, cls) => `<button type="button" class="${cls}" data-disk="${esc(x.d.name)}" data-lvl="${x.lvl}"`;
+  const label = (x) => ` aria-label="${esc(`${x.d.name}, ${bytes(x.d.size_bytes)}, ${LVL_TXT[x.lvl]}: ${x.why}`)}"`;
+  const bays = sata.map((x) => `${open(x, "xn-bay")}${label(x)}>${hddSvg(x.d, x.lvl)}</button>`).join("");
+  const raidRows = arrays.map(({ a, lvl, why }) => `<div class="xn-row"><b>${esc(a.name)} · ${esc(LEVEL[a.level] || a.level)}</b>${badge(LVL_BADGE[lvl], LVL_TXT[lvl])}
+      <span>${bytes(a.size_bytes)} · ${esc(a.members.map((m) => m.dev).sort().join(" + "))}</span>${why ? `<span class="xn-why">${esc(why)}</span>` : ""}</div>`).join("");
+  const diskRows = [...sata, ...nvme].map((x) => {
+    const w = x.d.smart?.nvme;
+    const facts = [x.d.smart?.model || x.d.model, bytes(x.d.size_bytes), temp(x.d), w && `${tr("usure", "wear")} ${w.percentage_used} %`, w && `${tr("réserve", "spare")} ${w.available_spare} %`].filter(Boolean);
+    return `${open(x, "xn-row")}><b>${esc(x.d.name)}</b>${badge(LVL_BADGE[x.lvl], LVL_TXT[x.lvl])}<span>${esc(facts.join(" · "))}</span>${x.lvl === "ok" ? "" : `<span class="xn-why">${esc(x.why)}</span>`}</button>`;
   }).join("");
   return `<div class="xn">
-    ${sata.length ? `<div class="xn-case">
-      <div class="xn-panel">
-        <span class="xn-brand">${esc(st.host)}</span>
-        <span class="xn-leds"><span><i class="xn-led ${sysLvl}"></i>${tr("Disques", "Disks")}</span><span><i class="xn-led ${raidLvl}"></i>RAID</span></span>
-        <span class="xn-power">${icon("power")}</span>
-      </div>
-      <div class="xn-bays">${bays}</div>
-    </div>` : ""}
-    ${m2}
-    <div class="xn-legend">${["ok", "warn", "bad", "idle"].map((l) => `<span><i class="xn-led ${l} static"></i>${LVL_TXT[l]}</span>`).join("")}</div>
+    <div class="xn-stage"><div class="xn-case" style="--cols:${cols}">
+      <div class="xn-plate" data-lvl="${worst}"><span>${esc(st.host)}</span><i></i></div>
+      ${bays ? `<div class="xn-bays">${bays}</div>` : ""}
+      ${nvme.map((x) => `${open(x, "xn-m2")}${label(x)}>${m2Svg(x.d, x.lvl)}</button>`).join("")}
+    </div></div>
+    <div class="xn-list">${raidRows}${diskRows}</div>
   </div>`;
 }
 
@@ -311,7 +299,7 @@ export function mount(root, { api }) {
     });
   }
   root.addEventListener("click", (e) => {
-    const b = e.target.closest?.(".xn-bay[data-disk], .xn-m2[data-disk]");
+    const b = e.target.closest?.(".xn-bay[data-disk], .xn-m2[data-disk], .xn-row[data-disk]");
     if (!b) return;
     sel = sel === b.dataset.disk ? null : b.dataset.disk;
     highlight();
