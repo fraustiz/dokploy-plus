@@ -315,9 +315,28 @@ function confirmDialog(r, zone) {
   </div>`;
 }
 
+// Dokploy v0.32+ manages DNS itself (Settings → DNS Providers). Zones it already manages are linked to
+// its own page; our DNS tab stays for the others and for older Dokploy versions.
+async function nativeDns() {
+  const get = async (name, input) => {
+    const r = await fetch(`/api/trpc/${name}${input ? `?input=${encodeURIComponent(JSON.stringify({ json: input }))}` : ""}`, { credentials: "same-origin" });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return (await r.json()).result?.data?.json || [];
+  };
+  const links = new Map();
+  try {
+    const providers = (await get("dnsProvider.all")).filter((p) => p.providerType === "cloudflare");
+    await Promise.all(providers.map(async (p) => {
+      for (const z of await get("dnsProvider.listZones", { dnsProviderId: p.dnsProviderId }).catch(() => []))
+        links.set(z.id, `/settings/dns/${encodeURIComponent(p.dnsProviderId)}/${encodeURIComponent(z.id)}`);
+    }));
+  } catch {}
+  return links;
+}
+
 // ------------------------------------------------------------------ montage
 export function mount(root, { api }) {
-  const st = { order: loadOrder(), zones: [], zone: null, tab: "overview", range: "24h", a: null, dns: null, q: "", loading: false, err: null };
+  const st = { order: loadOrder(), zones: [], zone: null, tab: "overview", range: "24h", native: new Map(), a: null, dns: null, q: "", loading: false, err: null };
   const call = async (path, opt = {}) => {
     const r = await api(path, opt);
     const j = await r.json().catch(() => ({}));
@@ -335,7 +354,8 @@ export function mount(root, { api }) {
     </div>
     <div data-slot="card-content" class="${C.content}">
       <div class="flex flex-wrap items-center gap-2">
-        <div role="tablist" data-slot="tabs-list" data-variant="default" class="${C.tabsList}">
+        <a data-x="native" class="${C.btnOutlineSm}" hidden>${icon("globe", "size-4")}Manage DNS records in Dokploy</a>
+        <div role="tablist" data-slot="tabs-list" data-variant="default" class="${C.tabsList}" data-x="tabs">
           <button type="button" role="tab" data-slot="tabs-trigger" class="${C.tab}" data-tab="overview">${icon("chart")}${tr("Vue d'ensemble","Overview")}</button>
           <button type="button" role="tab" data-slot="tabs-trigger" class="${C.tab}" data-tab="dns">${icon("globe")}DNS</button>
         </div>
@@ -358,6 +378,11 @@ export function mount(root, { api }) {
   }
 
   function renderTools() {
+    const link = st.zone && st.native.get(st.zone.id);
+    $("native").style.display = link ? "" : "none";
+    $("native").hidden = !link;
+    if (link) $("native").href = link;
+    $("tabs").style.display = link ? "none" : "";
     if (st.tab === "overview") {
       $("tools").innerHTML = `<div role="tablist" data-slot="tabs-list" data-variant="default" class="${C.tabsList}">${RANGES.map(([k, l]) =>
         `<button type="button" role="tab" data-slot="tabs-trigger" class="${C.tab}" data-range="${k}" ${st.range === k ? "data-active aria-selected=\"true\"" : ""}>${l}</button>`).join("")}</div>
@@ -450,6 +475,7 @@ export function mount(root, { api }) {
       st.zone = st.zones.find((z) => z.id === e.target.value);
       st.a = null; st.dns = null; st.q = "";
       localStorage.setItem("dokploy-ext:cf-zone", st.zone.id);
+      if (st.native.has(st.zone.id)) st.tab = "overview";
       renderHeader(); renderTools(); renderBody(); load();
     }
   });
@@ -603,7 +629,7 @@ export function mount(root, { api }) {
   (async () => {
     renderTools(); renderBody();
     try {
-      st.zones = await call("/cf/zones");
+      [st.zones, st.native] = await Promise.all([call("/cf/zones"), nativeDns()]);
       const saved = localStorage.getItem("dokploy-ext:cf-zone");
       st.zone = st.zones.find((z) => z.id === saved) || null;
       if (!st.zone) {

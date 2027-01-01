@@ -119,3 +119,24 @@ test('Pi-hole: concurrent requests share one login, also after expiry, and wait 
   assert.match(await P.test(base,'app-pw'),/10% of 10/);assert.equal(valid.size,1);// test() logs its session out
  }finally{await close(ph);Config.update({integrations:{}});Config.setSecret('piholePassword','');}
 });
+test('backups: Dokploy v0.32 schedules with run history for failed ones, per-service reads before v0.32',async()=>{
+ const B=await import('../proxy/lib/backups.mjs');let modern=true;const calls=[];
+ const day=n=>`2026-12-${n}T02:00:00.000Z`;
+ const dokploy=http.createServer((req,res)=>{const u=new URL(req.url,'http://x'),name=u.pathname.split('/').pop(),input=u.searchParams.get('input')&&JSON.parse(u.searchParams.get('input')).json;calls.push(name);
+  const row=(id,kind,status,at)=>({id,kind,enabled:true,schedule:'0 2 * * *',lastRun:status&&{status,createdAt:at},destinationName:'S3',serviceName:'db-'+id,serviceOwnerType:'postgres',projectId:'p1'});
+  const data={'project.all':()=>[{projectId:'p1',name:'Web',environments:[{postgres:[{postgresId:'pg'}]}]}],
+   'overview.backupSchedules':()=>modern?[row('ok','backup','done',day(31)),row('bad','volumeBackup','error',day(31)),row('new','backup',null)]:null,
+   'deployment.allByType':()=>{assert.deepEqual(input,{id:'bad',type:'volumeBackup'});return [{status:'error',createdAt:day(31)},{status:'done',createdAt:day(19)},{status:'done',createdAt:day(20)}];},
+   'postgres.one':()=>({name:'db',databasePassword:'synthetic-secret',backups:[{backupId:'b',enabled:true,schedule:'0 3 * * *',deployments:[{status:'done',createdAt:day(30)}]}]})}[name]?.();
+  res.setHeader('content-type','application/json');if(!data){res.statusCode=404;return res.end('{"error":{"json":{"message":"No procedure found"}}}');}
+  res.end(JSON.stringify({result:{data:{json:data}}}));});await listen(dokploy);
+ process.env.DOKPLOY_URL=`http://127.0.0.1:${dokploy.address().port}`;
+ const req={headers:{cookie:'session=owner',host:'dokploy.example.test'}};
+ try{
+  const now=await B.summary(req);assert.deepEqual(now.errors,[]);
+  assert.deepEqual(now.backups.map(b=>[b.name,b.project,b.lastStatus,b.lastSuccess]),[['db-ok','Web','done',day(31)],['db-bad','Web','error',day(20)],['db-new','Web',null,null]]);
+  assert.ok(!calls.includes('postgres.one'));
+  modern=false;const old=await B.summary(req);
+  assert.deepEqual(old.backups.map(b=>[b.name,b.lastStatus,b.lastSuccess]),[['db','done',day(30)]]);assert.ok(!JSON.stringify(old).includes('synthetic-secret'));
+ }finally{await close(dokploy);}
+});

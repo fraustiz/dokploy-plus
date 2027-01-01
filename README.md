@@ -10,7 +10,7 @@ Modules for the official Dokploy dashboard without a fork: an application dashbo
 
 Both pull the published images (`ghcr.io/fraustiz/dokploy-plus/proxy` and `/agent`, x86 and ARM). Then open your Dokploy domain and **Settings** in the sidebar to enable modules and connect services (Cloudflare, Jellyfin, Home Assistant, Beszel, Uptime Kuma, Discord). Each connection has a **Test connection** button that checks the values in the form before saving. Refresh the page after changing modules. No Cloudflare token is required for storage.
 
-The dashboard is expected at `http://dokploy:3000` on `dokploy-network`. Traefik configuration must use a file-provider service pointing to that URL. The extension discovers its domain from Dokploy's configuration and writes a separate `dokploy-plus.yml`; it never rewrites `dokploy.yml`. HTML navigation falls back to Dokploy if the extension fails. Test compatibility after Dokploy updates: sidebar markup and shadcn classes can change.
+The dashboard is expected at `http://dokploy:3000` on `dokploy-network`. Traefik configuration must use a file-provider service pointing to that URL. The extension discovers its domain from Dokploy's configuration and writes a separate `dokploy-plus.yml`; it never rewrites `dokploy.yml`. HTML navigation falls back to Dokploy if the extension fails. Works with Dokploy v0.32 (redesigned interface) and v0.31; the matching menu and styles are chosen in the browser. Test compatibility after Dokploy updates: sidebar markup and classes can change.
 
 For access by IP, publish `3001:3000` on the relay and set `TRAEFIK=off`; use that port to open Dokploy. HTTP and WebSocket traffic are relayed. HTTPS upstreams are not supported; terminate TLS at Traefik.
 
@@ -33,7 +33,7 @@ For physical disks, set `SMART=auto`, add `privileged: true` and `/dev:/dev` to 
 
 Settings persist in the `settings` Docker volume. Tokens/webhooks are encrypted with AES-256-GCM; the key lives in the same volume, so back up the whole volume. This protects accidental config-file disclosure, not host compromise. Secrets never return through the settings API. Blank secret inputs preserve their values; removal has a separate checkbox. Discord alerts need a configured webhook.
 
-Cloudflare requires Zone Read, Analytics Read and DNS Edit for the zones you select. DNS mutations use the current owner/admin session and same-origin checks. Optional bootstrap variables: `CLOUDFLARE_TOKEN_FILE`, `DISCORD_WEBHOOK_FILE`, `MODULES` (`storage,cloudflare`); saved settings take precedence.
+Cloudflare requires Zone Read, Analytics Read and DNS Edit for the zones you select. DNS mutations use the current owner/admin session and same-origin checks. Dokploy v0.32 and later manages DNS records itself (*Settings → DNS Providers*): for zones configured there, the Cloudflare page keeps the traffic statistics and links to Dokploy's DNS page, which in turn links back to the statistics. The built-in DNS editor remains for other zones and for Dokploy v0.31. Optional bootstrap variables: `CLOUDFLARE_TOKEN_FILE`, `DISCORD_WEBHOOK_FILE`, `MODULES` (`storage,cloudflare`); saved settings take precedence.
 
 The extension uses English to match the official Dokploy dashboard.
 

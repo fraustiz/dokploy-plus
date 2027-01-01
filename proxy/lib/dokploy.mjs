@@ -11,6 +11,7 @@ export async function rpc(req, name, input, { post = false, timeout = 15000 } = 
   const r = await fetch(url, init);
   if (!r.ok) {
     const e = new Error(`Dokploy ${name}: HTTP ${r.status}`);
+    e.upstream = r.status;
     e.status = r.status === 401 || r.status === 403 ? 403 : 502;
     throw e;
   }

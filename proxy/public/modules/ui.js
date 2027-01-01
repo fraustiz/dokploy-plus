@@ -1,4 +1,4 @@
-// Shared building blocks for Dokploy Plus modules: Dokploy's shadcn/ui class names (v0.31),
+// Shared building blocks for Dokploy Plus modules: Dokploy's shadcn/ui class names (v0.31 and v0.32+),
 // lucide icons, and a tiny i18n helper (French or English, from the browser language).
 // Match the official Dokploy dashboard language.
 const LANG = "en";
@@ -47,6 +47,8 @@ const C = {
   td: "p-4 align-middle whitespace-nowrap",
   muted: "text-muted-foreground",
   small: "text-xs text-muted-foreground",
+  section: "flex flex-col gap-4", sectionHead: "font-medium text-base", sectionBody: "flex flex-col gap-4",
+  updateBox: "p-6 py-8 border-t flex flex-col gap-3",
 };
 
 // ------------------------------------------------------------------ icônes lucide (comme Dokploy)
@@ -103,5 +105,72 @@ Object.assign(ICON, {
   grip: '<circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/>',
   reset: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
 });
+
+// ------------------------------------------------------------------ Dokploy v0.32+
+// v0.32 redesigned the dashboard: plain page titles, flat "app-sheet" cards with a small heading bar,
+// status pills, compact tables. Modules keep the same markup; only the classes change, plus a few
+// rules for what Dokploy's compiled CSS has no class for (our own .xo/.xd/.xp blocks).
+const V2 = typeof document !== "undefined" && !!document.querySelector("[data-app-shell]");
+if (V2) {
+  const pill = (color) => `inline-flex h-6 w-fit shrink-0 items-center gap-1.5 rounded-md border border-border px-2 text-xs whitespace-nowrap ${color}`;
+  const alert = "flex flex-row items-start gap-2.5 rounded-lg border border-border bg-card px-3 py-2 xu-alert";
+  Object.assign(C, {
+    outer: "", inner: "flex flex-col gap-5", header: "xu-header", title: "xu-title", titleIcon: "hidden",
+    desc: "xu-desc", action: "xu-action", content: "flex flex-col gap-5",
+    card: "app-sheet flex min-w-0 flex-col text-sm", cardHeader: "xu-card-head", cardTitle: "xu-card-title", cardContent: "xu-card-body",
+    section: "app-sheet flex min-w-0 flex-col text-sm", sectionHead: "xu-card-head xu-card-title", sectionBody: "xu-card-body flex flex-col gap-4", updateBox: "app-sheet xu-card-body flex flex-col gap-3",
+    badge: "", badgeV: { outline: pill("text-foreground"), secondary: pill("text-muted-foreground"), green: pill("xu-dot text-green-600 dark:text-green-500"), orange: pill("xu-dot text-yellow-600 dark:text-yellow-500"), yellow: pill("xu-dot text-yellow-600 dark:text-yellow-500"), red: pill("xu-dot text-destructive"), blank: pill("text-muted-foreground") },
+    alert: { warning: `${alert} xu-warning`, error: `${alert} xu-error`, info: `${alert} xu-info` },
+    tableWrap: "app-sheet overflow-hidden", table: "w-full text-left text-[13px]", thead: "", tbody: "",
+    tr: "transition-colors hover:bg-muted [&:last-child>td]:border-b-0",
+    th: "app-label border-b px-3 py-3 lg:px-[18px] font-normal whitespace-nowrap",
+    td: "border-b border-accent px-3 py-3 lg:px-[18px] align-middle whitespace-nowrap",
+    tabsList: "app-stack no-scrollbar relative isolate flex max-w-full flex-none gap-0.5 overflow-x-auto p-[3px]",
+    tab: "xu-tab flex h-8 flex-none items-center gap-1.5 rounded-[9px] border border-transparent px-2.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
+    input: `app-field ${C.input}`, select: `app-field ${C.select}`,
+  });
+  const style = document.createElement("style");
+  style.id = "dokploy-ext-ui";
+  style.textContent = `
+#dokploy-ext-page { --xu-shadow:0 1px 2px rgb(0 0 0 / .05); font-size:14px; line-height:20px; }
+.xu-header { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:4px 16px; }
+.xu-title { font-size:20px; line-height:28px; font-weight:600; letter-spacing:-.01em; }
+.xu-desc { max-width:620px; font-size:14px; line-height:20px; color:var(--muted-foreground); grid-column:1; }
+.xu-action { grid-column:2; grid-row:1 / span 2; display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
+.xu-card-head { display:flex; flex-wrap:wrap; align-items:center; gap:2px 12px; min-height:34px; padding:6px 16px; border-bottom:1px solid var(--border); border-radius:calc(var(--radius-xl) - 1px) calc(var(--radius-xl) - 1px) 0 0; background:var(--card-head); }
+.xu-card-title { font-size:12px; font-weight:400; letter-spacing:.025em; line-height:1.4; color:var(--muted-foreground); }
+.xu-card-head [data-slot="card-description"], .xu-card-head p { font-size:12px; }
+.xu-card-body { padding:16px; }
+.xu-dot::before { content:""; width:6px; height:6px; flex:none; border-radius:50%; background:currentColor; }
+.xu-alert, .xu-alert span { font-size:13px; line-height:1.45; }
+.xu-alert > div:last-child { color:color-mix(in srgb,var(--foreground) 85%,transparent); }
+.xu-alert svg { width:14px; height:14px; }
+.xu-warning > div:first-child { color:#ca8a04; } .xu-info > div:first-child { color:#3b82f6; } .xu-error > div:first-child { color:var(--destructive); }
+.xu-tab svg { width:16px; height:16px; flex:none; }
+.xu-tab[data-active] { border-color:var(--border); background:var(--background); color:var(--foreground); box-shadow:var(--xu-shadow); }
+#dokploy-ext-page :is(.xo-card,.xp-card,.xp-tile,.xd-card) { border-radius:var(--radius-xl); box-shadow:var(--xu-shadow); }
+#dokploy-ext-page :is(.xo-card,.xp-card) { padding:16px; }
+#dokploy-ext-page .xp-tile { padding:12px 16px; }
+#dokploy-ext-page :is(.xp-tile dd,.xo-summary strong) { font-size:20px; letter-spacing:-.01em; }
+#dokploy-ext-page :is(.xo-heading h3,.xp-card h3) { font-size:14px; }
+#dokploy-ext-page :is(.xo-grid,.xp-grid,.xp-tiles,.xd-grid) { gap:12px; }
+#dokploy-ext-page :is(.xo-tabs,.xp-toggle) { gap:2px; padding:3px; border:1px solid var(--border); border-radius:var(--radius-xl); background:color-mix(in srgb,var(--muted) 70%,var(--background)); }
+#dokploy-ext-page :is(.xo-tabs,.xp-toggle) button { height:32px; padding:0 10px; border:1px solid transparent; border-radius:9px; font-size:14px; font-weight:500; }
+#dokploy-ext-page :is(.xo-tabs button[aria-selected=true],.xp-toggle button[aria-pressed=true]) { border-color:var(--border); background:var(--background); color:var(--foreground); box-shadow:var(--xu-shadow); }
+#dokploy-ext-page .xp-toggle button { height:28px; font-size:13px; }
+#dokploy-ext-page :is(.xo-empty,.xd-empty) { border-radius:var(--radius-xl); }
+#dokploy-ext-page .xo-card[data-failure=true] { border-color:color-mix(in srgb,var(--destructive) 40%,var(--border)); }
+#dokploy-ext-page .xo-badge { height:24px; align-items:center; padding:0 8px; font-size:12px; }
+#dokploy-ext-page .xd-toolbar { margin-bottom:20px; }
+#dokploy-ext-page .xd-main { min-height:0; padding:14px 16px; }
+#dokploy-ext-page .xd-logo { width:40px; height:40px; border-radius:var(--radius-lg); }
+#dokploy-ext-page .xd-logo img { width:26px; height:26px; }
+#dokploy-ext-page .xd-card:hover { transform:none; border-color:var(--border); background:var(--card-hover); box-shadow:var(--xu-shadow); }
+#dokploy-ext-page .xd-details { padding:0 16px 14px; }
+#dokploy-ext-page .xd-section-head h3 { font-size:14px; }
+@media (width < 40rem) { .xu-header { grid-template-columns:minmax(0,1fr); } .xu-action { grid-column:1; grid-row:auto; justify-content:flex-start; margin-top:8px; } }
+`;
+  document.head.appendChild(style);
+}
 
 export { C, ICON, icon, esc, nf, badge, alertBlock, t, LANG, LOCALE };

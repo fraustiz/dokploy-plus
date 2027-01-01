@@ -36,6 +36,88 @@
   let current = null; // { id, host, unmount, ro }
   let menuSeen = false;
 
+  // ---------------------------------------------------------------- Dokploy v0.32+ shell
+  // Since v0.32 the page is [data-app-shell] > nav[aria-label="Primary"] + main. The desktop sidebar
+  // and the phone drawer each have their own nav. React owns these nodes: we only add one group of
+  // ours to each nav and hide the rest with CSS, never editing or removing Dokploy's own elements.
+  const isV2 = () => !!document.querySelector("[data-app-shell]");
+  const V2_ITEM = "flex flex-none items-center rounded-lg font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset h-9 gap-2 px-2 text-sm";
+  const V2_ON = "bg-sidebar-accent text-sidebar-accent-foreground";
+  const V2_OFF = "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground";
+  const V2_CSS = `
+html[data-ext-open] [data-app-shell] main > :not(#dokploy-ext-page), html[data-ext-open] #header-slot { display:none !important; }
+html[data-ext-open] nav[aria-label="Primary"] a[aria-current="page"]:not([data-ext-item]) { background:transparent; color:var(--muted-foreground); }
+html[data-ext-open] nav[aria-label="Primary"] a[aria-current="page"]:not([data-ext-item]):hover { background:var(--sidebar-accent); color:var(--sidebar-accent-foreground); }
+[data-ext-nav] { display:flex; flex:none; flex-direction:column; gap:4px; }
+[data-ext-nav] svg { width:16px; height:16px; flex:none; color:var(--sidebar-foreground); }
+[data-ext-nav] [data-ext-item] { position:relative; }
+[data-ext-nav] [data-ext-badge] { width:8px; height:8px; flex:none; margin-left:auto; border-radius:50%; background:var(--primary); }
+[data-ext-nav="collapsed"] [data-ext-badge] { position:absolute; top:4px; right:4px; }
+`;
+  function ensureMenuV2() {
+    ensureDnsLink();
+    const navs = [...document.querySelectorAll('nav[aria-label="Primary"]')];
+    if (!navs.length) return;
+    menuSeen = true;
+    document.getElementById("dokploy-ext-fab")?.remove();
+    if (!document.getElementById("dokploy-ext-css")) {
+      const style = document.createElement("style");
+      style.id = "dokploy-ext-css";
+      style.textContent = V2_CSS;
+      document.head.appendChild(style);
+    }
+    for (const nav of navs) {
+      const native = [...nav.children].filter((e) => e.tagName === "A");
+      const last = native[native.length - 1];
+      if (!last) continue; // permissions not loaded yet
+      const collapsed = !last.querySelector("span");
+      let group = nav.querySelector("[data-ext-nav]");
+      if (!group) { group = document.createElement("div"); group.setAttribute("role", "group"); group.setAttribute("aria-label", "Dokploy Plus"); }
+      if (last.nextElementSibling !== group) last.after(group);
+      const key = [collapsed, current?.id, updateAvailable, MODULES.length].join("|");
+      if (group.dataset.key === key) continue;
+      group.dataset.key = key;
+      group.dataset.extNav = collapsed ? "collapsed" : "full";
+      group.innerHTML = (collapsed
+        ? '<div aria-hidden="true" class="my-2 h-px flex-none bg-sidebar-border"></div>'
+        : '<span class="flex-none px-2 pt-4 pb-1 text-xs text-muted-foreground/70">Dokploy Plus</span>')
+        + MODULES.map((m) => {
+          const on = current?.id === m.id;
+          const dot = m.id === "settings" && updateAvailable ? '<span data-ext-badge role="img" title="Update available" aria-label="Update available"></span>' : "";
+          return `<a href="${HASH(m.id)}" data-ext-item="${m.id}" aria-label="${m.title}"${collapsed ? ` title="${m.title}"` : ""}${on ? ' aria-current="page"' : ""} class="${V2_ITEM} ${on ? V2_ON : V2_OFF}${collapsed ? " justify-center px-0!" : ""}">${svg(m.icon)}${collapsed ? "" : `<span class="truncate">${m.title}</span>`}${dot}</a>`;
+        }).join("");
+    }
+  }
+  // On Dokploy's own DNS page of a Cloudflare zone: a link to that zone's traffic statistics.
+  const dnsZone = () => location.pathname.match(/^\/settings\/dns\/[^/]+\/([0-9a-f]{32})\/?$/)?.[1];
+  function ensureDnsLink() {
+    const old = document.getElementById("dokploy-ext-dns-link");
+    if (!dnsZone() || !MODULES.some((m) => m.id === "cloudflare")) return old?.remove();
+    if (old) return;
+    const heading = document.querySelector("[data-app-shell] main h1")?.parentElement;
+    if (!heading || heading.closest("#dokploy-ext-page")) return;
+    const link = document.createElement("a");
+    link.id = "dokploy-ext-dns-link";
+    link.href = HASH("cloudflare");
+    link.className = "text-sm text-foreground underline";
+    link.style.marginTop = "4px";
+    link.textContent = "See traffic statistics for this domain";
+    link.onclick = (e) => {
+      e.preventDefault();
+      try { localStorage.setItem("dokploy-ext:cf-zone", dnsZone()); } catch {}
+      open("cloudflare");
+    };
+    heading.appendChild(link);
+  }
+  document.addEventListener("click", (e) => {
+    const item = e.target.closest?.("[data-ext-nav] [data-ext-item]");
+    if (!item || e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
+    e.preventDefault();
+    const drawer = item.closest('[role="dialog"]'); // phone; read before open() redraws the group
+    open(item.dataset.extItem);
+    drawer?.querySelector('button[aria-label="Close menu"]')?.click();
+  });
+
   // ---------------------------------------------------------------- menu
   function findMenu() {
     const groups = [...document.querySelectorAll('[data-sidebar="group"]')];
@@ -45,6 +127,7 @@
   }
 
   function ensureMenu() {
+    if (isV2()) return ensureMenuV2();
     const menu = findMenu();
     if (!menu) return;
     menuSeen = true;
@@ -116,7 +199,30 @@
     });
     b.querySelector("svg").style.width = "20px";
     applyPalette(b);
-    b.onclick = () => (current ? close() : open(MODULES[0].id));
+    b.setAttribute("aria-label", b.title);
+    b.setAttribute("aria-haspopup", "true");
+    b.onclick = () => {
+      if (current) return close();
+      const shown = document.getElementById("dokploy-ext-fab-menu");
+      if (shown) return shown.remove();
+      const list = document.createElement("div");
+      list.id = "dokploy-ext-fab-menu";
+      Object.assign(list.style, {
+        position: "fixed", right: "16px", bottom: "68px", zIndex: 60, display: "flex", flexDirection: "column", padding: "6px",
+        borderRadius: "10px", border: "1px solid var(--x-border)", background: "var(--x-card)", color: "var(--x-fg)",
+      });
+      applyPalette(list);
+      for (const m of MODULES) {
+        const item = document.createElement("button");
+        item.type = "button";
+        item.textContent = m.title;
+        Object.assign(item.style, { padding: "8px 12px", textAlign: "left", fontSize: "14px", cursor: "pointer" });
+        item.onclick = () => { list.remove(); open(m.id); };
+        list.appendChild(item);
+      }
+      document.body.appendChild(list);
+      list.firstElementChild?.focus();
+    };
     document.body.appendChild(b);
   }
 
@@ -167,7 +273,7 @@
     return document.querySelector('main[data-slot="sidebar-inset"]') || document.querySelector("main");
   }
   function contentArea(main) {
-    if (!main) return null;
+    if (!main || isV2()) return null;
     const kids = [...main.children].filter((e) => e.tagName === "DIV" && e.id !== "dokploy-ext-page");
     return kids.reverse().find((e) => e.classList.contains("flex-col") && e.classList.contains("w-full")) || null;
   }
@@ -186,8 +292,14 @@
     const host = document.createElement("div");
     host.id = "dokploy-ext-page";
     host.dataset.extModule = id;
-    current = { id, host, unmount: null, content, crumb: null, crumbText: null, prevScroll: main?.scrollTop || 0 };
-    if (content) {
+    current = { id, host, unmount: null, content, crumb: null, crumbText: null, path: location.pathname };
+    if (main && isV2()) {
+      // Same page frame as Dokploy's own pages; its content is hidden by CSS (V2_CSS).
+      host.className = "mx-auto flex w-full max-w-[1200px] flex-col gap-5 px-4 pt-6 pb-20 sm:px-6";
+      document.documentElement.dataset.extOpen = id;
+      main.appendChild(host);
+      main.scrollTop = 0;
+    } else if (content) {
       host.className = content.className; // même marges que le conteneur de Dokploy
       content.style.display = "none";
       content.after(host);
@@ -231,6 +343,7 @@
     current = null;
     try { c.unmount?.(); } catch {}
     c.host.remove();
+    delete document.documentElement.dataset.extOpen;
     if (c.content) c.content.style.display = "";
     if (c.crumb && c.crumb.isConnected && c.crumb.textContent !== c.crumbText) c.crumb.textContent = c.crumbText;
     if (location.hash.startsWith("#ext-")) history.replaceState(history.state, "", location.pathname + location.search);
@@ -252,7 +365,7 @@
   }
   window.addEventListener("popstate", () => current && !location.hash.startsWith("#ext-") && close());
   document.addEventListener("click", (e) => {
-    const a = e.target.closest?.('[data-sidebar="sidebar"] a[href]');
+    const a = e.target.closest?.('[data-sidebar="sidebar"] a[href], nav[aria-label="Primary"] a[href]');
     if (current && a && !a.closest("[data-ext-item]")) close();
   }, true);
 
@@ -270,19 +383,28 @@
     checking = false;
     if (!me?.allowed) return;
     started = true;
-    MODULES = ALL_MODULES.filter((m) => !m.requires || me.modules?.[m.requires]);
+    MODULES = ALL_MODULES.filter((m) => !m.requires || me.modules?.[m.requires]).sort((a, b) => (a.id === "settings") - (b.id === "settings"));
     let queued = false;
     new MutationObserver(() => {
       if (queued) return;
       queued = true;
-      requestAnimationFrame(() => { queued = false; ensureMenu(); });
+      requestAnimationFrame(() => {
+        queued = false;
+        // Dokploy's router may keep its own reference to pushState: compare the page too.
+        if (current && (location.pathname !== current.path || !current.host.isConnected)) close();
+        ensureMenu();
+      });
     }).observe(document.body, { childList: true, subtree: true });
     ensureMenu();
     setTimeout(ensureFab, 8000);
     // Owner only: a dot on Settings when a newer release exists (checked server-side, cached 6 h).
     if (me.owner) fetch("/_ext/api/update", { credentials: "same-origin" }).then((r) => r.json()).then((u) => { if (u.available) { updateAvailable = true; ensureMenu(); } }).catch(() => {});
     const fromHash = MODULES.find((m) => location.hash === HASH(m.id));
-    if (fromHash) open(fromHash.id);
+    if (fromHash) {
+      // The page frame is rendered after the session check: wait for it instead of covering the page.
+      for (let i = 0; i < 50 && !mainArea(); i++) await new Promise((done) => setTimeout(done, 100));
+      if (!current && location.hash === HASH(fromHash.id)) open(fromHash.id);
+    }
     // In-page links such as <a href="#ext-settings"> open the module.
     window.addEventListener("hashchange", () => {
       const m = MODULES.find((x) => location.hash === HASH(x.id));
